@@ -197,7 +197,7 @@ def _scan_tree(root, max_depth=4, limit=6000):
     return None
 
 
-def find_oodle(explicit=None):
+def find_oodle(explicit=None, ask=True):
     for p in (explicit, os.environ.get("OODLE_DLL")):
         if p and os.path.exists(p):
             return p
@@ -252,6 +252,8 @@ def find_oodle(explicit=None):
             p = _quick_probe(d)
             if p:
                 return _remember_oodle(p)
+    if not ask:
+        return None
     p = _ask_dll()
     if p and os.path.exists(p):
         return _remember_oodle(p)
@@ -280,6 +282,61 @@ def _localize_oodle(p):
         return dst
     except Exception:
         return os.path.abspath(p)
+
+
+def scan_oodle_candidates(limit=10, budget=8.0):
+    """列出本机可用的 oo2core 候选，供向导选择。返回 [{"path","where"}]"""
+    import time as _t
+    out, seen = [], set()
+
+    def add(p, where):
+        if not p or p in seen:
+            return
+        try:
+            if not os.path.isfile(p):
+                return
+        except OSError:
+            return
+        seen.add(p)
+        out.append({"path": p, "where": where})
+
+    for d, where in ((APP_DIR, "local"), (os.path.dirname(os.path.abspath(sys.executable)), "local")):
+        add(_oodle_in_dir(d), where)
+
+    for root in _game_roots():
+        p = _scan_tree(root)
+        if p:
+            add(p, "game")
+
+    deadline = _t.time() + budget
+    for lib in steam_libraries():
+        common = os.path.join(lib, "steamapps", "common")
+        if not os.path.isdir(common):
+            continue
+        try:
+            dirs = [e for e in os.scandir(common) if e.is_dir()]
+        except OSError:
+            continue
+        for e in dirs:
+            if _t.time() > deadline or len(out) >= limit:
+                return out
+            p = _quick_probe(e.path)
+            if p:
+                add(p, e.name)
+
+    for base in _extra_game_roots():
+        try:
+            subs = [e for e in os.scandir(base) if e.is_dir()]
+        except OSError:
+            continue
+        for e in [base] + subs:
+            if _t.time() > deadline or len(out) >= limit:
+                return out
+            name = os.path.basename(getattr(e, "path", e))
+            p = _quick_probe(getattr(e, "path", e))
+            if p:
+                add(p, name)
+    return out
 
 
 def _remember_oodle(p):

@@ -67,6 +67,7 @@ def main():
     ap.add_argument("--exe", default=None, help="Manually specify the game executable PBZ.exe (used to recover the key)")
     ap.add_argument("--oodle", default=None)
     ap.add_argument("--view", default=None, help="Default view on startup: table / card")
+    ap.add_argument("--no-oodle", action="store_true", help="调试用：强制走 Oodle 向导")
     ap.add_argument("--tab", default=None, help="Tab to open on startup: boss / items / global")
     args = ap.parse_args()
 
@@ -75,14 +76,18 @@ def main():
     if args.exe:
         T.find_exe = lambda: args.exe
 
-    try:
-        W.OODLE = T.Oodle(args.oodle)
-        sav = W.sav_path()
-        log(f"exe={T.find_exe() if not args.exe else args.exe}")
-        W.load()          # read once up-front so key/decode problems surface here
-    except Exception as e:
-        fatal(e)
-        return 1
+    if args.no_oodle or not W.init_oodle(args.oodle):
+        # Oodle 缺失：窗口照开，界面里用向导让用户选一个
+        log("oodle missing -> setup wizard")
+        sav = ""
+    else:
+        try:
+            sav = W.sav_path()
+            log(f"exe={T.find_exe() if not args.exe else args.exe}")
+            W.load()      # read once up-front so key/decode problems surface here
+        except Exception as e:
+            fatal(e)
+            return 1
 
     # At 125%/150% display scaling WebView2 enlarges the content, so render 1:1 to
     # avoid clipping the right-hand side
@@ -116,6 +121,16 @@ def main():
                 r = w.create_file_dialog(
                     webview.OPEN_DIALOG, allow_multiple=False,
                     file_types=("Save files (*.sav;*.sav.bak-*)", "All files (*.*)"))
+                return r[0] if r else ""
+            except Exception:
+                return ""
+
+        def pick_dll(self):
+            try:
+                w = webview.windows[0]
+                r = w.create_file_dialog(
+                    webview.OPEN_DIALOG, allow_multiple=False,
+                    file_types=("Oodle 库 (oo2core*.dll)", "DLL (*.dll)"))
                 return r[0] if r else ""
             except Exception:
                 return ""

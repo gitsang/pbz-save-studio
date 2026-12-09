@@ -283,6 +283,20 @@
   ::-webkit-scrollbar-thumb{background:#d8cfbe;border-radius:9px;border:2px solid transparent;background-clip:content-box}
   ::-webkit-scrollbar-thumb:hover{background:#c6baa4;background-clip:content-box}
   ::-webkit-scrollbar-track{background:transparent}
+  .od-list{display:flex;flex-direction:column;gap:8px;margin:10px 0 12px;max-height:46vh;overflow:auto}
+  .od-item{
+    display:flex;align-items:center;gap:10px;text-align:left;padding:9px 12px;
+    border:1px solid var(--line);border-radius:8px;background:#fff;transition:.15s
+  }
+  .od-item:hover{border-color:var(--gold);box-shadow:0 4px 14px -12px rgba(80,60,40,.6)}
+  .od-item::after{content:"›";margin-left:4px;color:#c9bda9;font-size:15px;line-height:1}
+  .od-item:hover::after{color:var(--gold)}
+  .od-item:disabled{opacity:.5;cursor:wait}
+  .od-n{font-family:var(--mono);font-size:12.5px;font-weight:600}
+  .od-w{margin-left:auto;font-size:11px;color:var(--muted);max-width:46%;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .od-loading,.od-empty{font-size:12px;color:var(--muted);padding:14px 2px}
+  .od-hint{font-size:11.5px;color:var(--muted);margin:0}
   .toast{
     position:fixed;right:22px;bottom:22px;z-index:50;max-width:420px;
     background:#2b2521;color:#f7f3ea;padding:11px 15px;border-radius:8px;font-size:12.5px;
@@ -314,7 +328,7 @@
       <div class="seal">刃</div>
       <h1 data-i18n="app.title">Save Studio</h1>
       <span class="zh" data-i18n="app.game">Phantom Blade Zero</span>
-      <span class="ver">v1.2.1</span>
+      <span class="ver">v1.2.2</span>
     </div>
     <span class="tag" id="tagGame" data-i18n="app.detecting">Detecting…</span>
     <button class="path" id="savPath" data-i18n-title="app.savPathTip">—</button>
@@ -418,6 +432,21 @@
       <button class="btn" id="pathAuto" data-i18n="path.auto">Restore auto-detect</button>
       <button class="btn" id="pathCancel" data-i18n="dlg.cancel">Cancel</button>
       <button class="btn primary" id="pathOk" data-i18n="path.apply">Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="oodleMask">
+  <div class="dlg" style="width:min(700px,92vw)">
+    <div class="dlg-h"><h3 data-i18n="od.title">Oodle library required</h3></div>
+    <div class="dlg-b" style="font-family:inherit;white-space:normal;font-size:12.5px;line-height:1.85">
+      <p data-i18n="od.desc" style="margin:0"></p>
+      <div class="od-list" id="odList"></div>
+      <p class="od-hint" data-i18n="od.hint"></p>
+    </div>
+    <div class="dlg-f">
+      <button class="btn" id="odScan" data-i18n="od.scan">Rescan</button>
+      <button class="btn primary" id="odBrowse" data-i18n="od.browse">Browse…</button>
     </div>
   </div>
 </div>
@@ -532,6 +561,16 @@ const STRINGS = {
     "msg.folderOpened": "Opened in Explorer",
     "msg.refreshed": "Refreshed",
     "msg.discarded": "Uncommitted changes discarded",
+
+    "od.title": "Oodle library required",
+    "od.desc": "This save is Oodle-compressed. The decompression library (oo2core_*_win64.dll) ships with Unreal Engine games and cannot be bundled here for licensing reasons — but your PC very likely already has one. Pick a copy below, or choose the file manually.",
+    "od.scanning": "Scanning your drives…",
+    "od.none": "Nothing found on this machine. Install any free Unreal Engine game, or pick the DLL manually with “Browse…”.",
+    "od.local": "local copy",
+    "od.hint": "Tip: you can also drop any oo2core_*_win64.dll next to this program and restart.",
+    "od.scan": "Rescan",
+    "od.browse": "Browse…",
+    "od.done": "Oodle library loaded",
   },
   zh: {
     "app.title": "存档工坊",
@@ -631,6 +670,16 @@ const STRINGS = {
     "msg.folderOpened": "已在资源管理器打开",
     "msg.refreshed": "已刷新",
     "msg.discarded": "已丢弃未提交修改",
+
+    "od.title": "需要 Oodle 解压库",
+    "od.desc": "这个存档用 Oodle 压缩，需要 oo2core_*_win64.dll 才能解开。它是虚幻引擎附带的商业库，受授权限制不能随程序分发——但你电脑上基本都有。从下面挑一个，或者手动选择文件。",
+    "od.scanning": "正在扫描你的磁盘…",
+    "od.none": "没找到。装任意一个免费的虚幻引擎游戏就自带了，也可以点「手动选择」直接指定。",
+    "od.local": "本地副本",
+    "od.hint": "小技巧：把任意一个 oo2core_*_win64.dll 复制到本程序旁边，重启后会自动识别。",
+    "od.scan": "重新扫描",
+    "od.browse": "手动选择…",
+    "od.done": "解压库已加载",
   },
 };
 
@@ -687,6 +736,51 @@ async function api(path, opt){
   return j;
 }
 
+/* ---------- oodle wizard ---------- */
+async function openOodleWizard(){
+  $('#oodleMask').classList.add('show');
+  await refreshOodleList();
+}
+async function refreshOodleList(){
+  const box = $('#odList');
+  box.innerHTML = `<div class="od-loading">${t('od.scanning')}</div>`;
+  let d;
+  try{ d = await api('/api/oodle/candidates'); }
+  catch(e){ box.innerHTML = `<div class="od-empty">${e.message}</div>`; return; }
+  const list = (d.candidates || []).filter(c => c.path !== d.loaded);
+  if(!list.length){ box.innerHTML = `<div class="od-empty">${t('od.none')}</div>`; return; }
+  box.innerHTML = '';
+  list.forEach(c=>{
+    const b = document.createElement('button');
+    b.className = 'od-item';
+    b.title = c.path;
+    const name = c.path.split(/[\\/]/).pop();
+    const where = c.where === 'local' ? t('od.local') : c.where;
+    b.innerHTML = `<span class="od-n"></span><span class="od-w"></span>`;
+    b.firstChild.textContent = name;
+    b.lastChild.textContent = where;
+    b.onclick = () => applyOodle(c.path, b);
+    box.appendChild(b);
+  });
+}
+async function applyOodle(path, btn){
+  if(btn){ btn.disabled = true; }
+  try{
+    await api('/api/oodle/set', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({path})});
+  }catch(e){ toast(e.message, true); if(btn) btn.disabled = false; return; }
+  $('#oodleMask').classList.remove('show');
+  toast(t('od.done'));
+  await loadState();
+}
+$('#odScan').onclick = refreshOodleList;
+$('#odBrowse').onclick = async () => {
+  const api2 = window.pywebview && window.pywebview.api;
+  if(!api2 || !api2.pick_dll){ toast(t('msg.noFilePicker')); return; }
+  const pth = await api2.pick_dll();
+  if(pth) await applyOodle(pth);
+};
+
 /* ---------- load ---------- */
 function renderSlots(){
   const list = $('#slotList'); if(!list) return;
@@ -705,6 +799,7 @@ function renderSlots(){
 
 async function loadState(){
   const s = await api('/api/state');
+  if(s.oodleMissing){ openOodleWizard(); return; }
   state.slots = s.slots;
   $('#savPath').textContent = (s.savSource === 'manual' ? '✎ ' : '') + s.sav;
   $('#savPath').classList.toggle('manual', s.savSource === 'manual');

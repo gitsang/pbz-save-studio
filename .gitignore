@@ -18,8 +18,7 @@ oodle_path.txt
 oo2core_*.dll
 sav_path.txt
 exe_path.txt
-_shot*.png
-_zoom*.png
+_*.png
 _icon_preview.png
 *.sav
 *.sav.bak-*

@@ -161,10 +161,52 @@ def with_name(row):
     return row
 
 
+OODLE = None
+
+
+def init_oodle(path=None, ask=False):
+    """加载 Oodle 解压库；失败返回 False（界面会弹出向导）"""
+    global OODLE
+    try:
+        p = T.find_oodle(path, ask=ask)
+        if not p:
+            OODLE = None
+            return False
+        OODLE = T.Oodle(p)
+        return True
+    except Exception:
+        OODLE = None
+        return False
+
+
+def use_oodle(path):
+    """用户在向导里选定一个 DLL：校验 → 生效 → 落盘"""
+    global OODLE
+    try:
+        if not path or not os.path.isfile(path):
+            return False, "file not found"
+        lib = T.Oodle(path)
+    except Exception as e:
+        return False, str(e)
+    OODLE = lib
+    try:
+        T._remember_oodle(path)
+    except Exception:
+        pass
+    _CACHE.clear()
+    try:
+        load(force=True)
+    except Exception as e:
+        return False, str(e)
+    return True, None
+
+
 def load(force=False):
     p = sav_path()
     st = os.stat(p)
     key = (p, st.st_mtime_ns, st.st_size)
+    if OODLE is None:
+        raise RuntimeError("Oodle library not loaded")
     if force or key not in _CACHE:
         _CACHE.clear()
         _CACHE[key] = T.SaveFile(p, OODLE)
@@ -509,6 +551,13 @@ class Handler(BaseHTTPRequestHandler):
                 with open(WEB, "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if u.path == "/api/state":
+                if OODLE is None:
+                    try:
+                        sp = sav_path()
+                    except Exception:
+                        sp = ""
+                    return self._send(200, {"oodleMissing": True, "sav": sp,
+                                            "slots": [], "backups": [], "savSource": sav_source()})
                 sf = load()
                 adv = sf.get("__Advanced__")
                 active = adv.json.get("LastContinueSlot") if adv else None
@@ -521,6 +570,14 @@ class Handler(BaseHTTPRequestHandler):
                     "backups": backups(p),
                     "difficulties": T.DIFF_NAMES,
                 })
+            if u.path == "/api/oodle/candidates":
+                cands = T.scan_oodle_candidates()
+                try:
+                    sp = sav_path()
+                except Exception:
+                    sp = ""
+                return self._send(200, {"candidates": cands, "sav": sp,
+                                        "loaded": OODLE.path if OODLE else None})
             if u.path == "/api/debug":
                 q = parse_qs(u.query)
                 msg = (q.get("m") or [""])[0]
@@ -565,6 +622,11 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if u.path == "/api/open-folder":
                     return self._open_folder()
+                if u.path == "/api/oodle/set":
+                    ok, err = use_oodle(req.get("path"))
+                    if not ok:
+                        return self._send(400, {"error": err})
+                    return self._send(200, {"ok": True})
                 if u.path == "/api/set-sav":
                     ok, err = apply_paths(req.get("sav"), req.get("exe"))
                     if not ok:
