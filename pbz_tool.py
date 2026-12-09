@@ -90,9 +90,121 @@ def steam_libraries():
     return out
 
 
+def _oodle_in_dir(d):
+    """在某个目录里找 oo2core*.dll（只看这一层）"""
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                n = e.name.lower()
+                if e.is_file() and n.startswith("oo2core") and n.endswith(".dll"):
+                    return e.path
+    except OSError:
+        pass
+    return None
+
+
+def _quick_probe(game_dir):
+    """只查 UE 的 3 个标准位置，快（每个游戏最多 3 次目录列举）"""
+    p = _oodle_in_dir(game_dir)
+    if p:
+        return p
+    for sub in (os.path.join("Binaries", "Win64"),
+                os.path.join("Engine", "Binaries", "ThirdParty", "Oodle")):
+        p = _oodle_in_dir(os.path.join(game_dir, sub))
+        if p:
+            return p
+    # 有些游戏把可执行放在 <Game>/<Project>/Binaries/Win64
+    try:
+        with os.scandir(game_dir) as it:
+            subs = [e.path for e in it if e.is_dir()][:12]
+    except OSError:
+        return None
+    for sub in subs:
+        p = _oodle_in_dir(os.path.join(sub, "Binaries", "Win64"))
+        if p:
+            return p
+    return None
+
+
+def _extra_game_roots():
+    """非 Steam 平台的常见安装位置：Epic / Xbox / WeGame / 各盘符根目录"""
+    outs = []
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env)
+        if base:
+            outs.append(os.path.join(base, "Epic Games"))
+            outs.append(os.path.join(base, "WeGame"))
+            outs.append(os.path.join(base, "XboxGames"))
+    for d in "CDEFGH":
+        outs.append(f"{d}:\\XboxGames")
+        outs.append(f"{d}:\\WeGame")
+        outs.append(f"{d}:\\Games")
+    return [o for o in outs if os.path.isdir(o)]
+
+
+def _game_roots():
+    """从存档路径和 PBZ.exe 反推游戏根目录（兼容 WeGame/自定义安装）"""
+    roots = []
+    try:
+        sp = os.path.abspath(find_sav())
+        d = os.path.dirname(sp)
+        for _ in range(8):
+            if os.path.isdir(os.path.join(d, "ProjectPBZ")) or os.path.basename(d).lower() == "pbz":
+                roots.append(d)
+                break
+            nd = os.path.dirname(d)
+            if nd == d:
+                break
+            d = nd
+    except Exception:
+        pass
+    try:
+        e = os.path.dirname(os.path.abspath(find_exe()))
+        roots += [e, os.path.dirname(e), os.path.dirname(os.path.dirname(e))]
+    except Exception:
+        pass
+    seen, out = set(), []
+    for r in roots:
+        if r and os.path.isdir(r) and r.lower() not in seen:
+            seen.add(r.lower())
+            out.append(r)
+    return out
+
+
+_SKIP_DIRS = {"content", "paks", "movies", "audio", "saved", "config", "logs",
+              "intermediate", "derivedatacache", "cache", "shaders"}
+
+
+def _scan_tree(root, max_depth=4, limit=6000):
+    """在游戏目录里限深找 oo2core*.dll，跳过 Content/Paks 这类大目录"""
+    root = os.path.abspath(root)
+    base = root.rstrip("\\").count(os.sep)
+    n = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        n += 1
+        if n > limit:
+            return None
+        if dirpath.rstrip("\\").count(os.sep) - base >= max_depth:
+            dirnames[:] = []
+        dirnames[:] = [d for d in dirnames if d.lower() not in _SKIP_DIRS]
+        for name in OODLE_NAMES:
+            if name in filenames:
+                return os.path.join(dirpath, name)
+        low = {f.lower(): f for f in filenames}
+        for f in low:
+            if f.startswith("oo2core") and f.endswith(".dll"):
+                return os.path.join(dirpath, low[f])
+    return None
+
+
 def find_oodle(explicit=None):
     for p in (explicit, os.environ.get("OODLE_DLL")):
         if p and os.path.exists(p):
+            return p
+    for d in (APP_DIR, os.path.dirname(os.path.abspath(sys.executable))):   # exe 同目录最省事
+        p = _oodle_in_dir(d)
+        if p:
+            _remember_oodle(p)
             return p
     if os.path.exists(OODLE_CFG):
         try:
@@ -112,26 +224,51 @@ def find_oodle(explicit=None):
                     if os.path.exists(p):
                         _remember_oodle(p)
                         return p
-    for lib in libs:                                    # shallow scan of each game dir
+    for root in _game_roots():                          # 从游戏自身目录找（WeGame 等）
+        p = _scan_tree(root)
+        if p:
+            _remember_oodle(p)
+            return p
+    import time as _t
+    _deadline = _t.time() + 8.0                         # 最多扫 8 秒，超时就去问用户
+    for lib in libs:                                    # 扫每个已装游戏（UE 常见布局）
         common = os.path.join(lib, "steamapps", "common")
         try:
             dirs = [e.path for e in os.scandir(common) if e.is_dir()]
         except OSError:
             continue
         for d in dirs:
-            for n in OODLE_NAMES:
-                p = os.path.join(d, n)
-                if os.path.exists(p):
-                    _remember_oodle(p)
-                    return p
+            if _t.time() > _deadline:
+                break
+            p = _quick_probe(d)
+            if p:
+                _remember_oodle(p)
+                return p
+    for base in _extra_game_roots():                    # Epic / Xbox / WeGame 等
+        try:
+            subs = [e.path for e in os.scandir(base) if e.is_dir()]
+        except OSError:
+            continue
+        # 根目录本身也可能是游戏目录（如 XboxGames 下直接是游戏）
+        for d in [base] + subs:
+            if _t.time() > _deadline:
+                break
+            p = _quick_probe(d)
+            if p:
+                _remember_oodle(p)
+                return p
     p = _ask_dll()
     if p and os.path.exists(p):
         _remember_oodle(p)
         return p
-    raise RuntimeError("Could not find oo2core_*_win64.dll (the Oodle decompression library).\n"
-                       "Any Steam library that ships an Unreal Engine game will have one, e.g.\n"
-                       "  ...\\steamapps\\common\\Death Stranding\\oo2core_7_win64.dll\n"
-                       "Write the path into oodle_path.txt, or pass --oodle.")
+    raise RuntimeError(
+        "Could not find oo2core_*_win64.dll (the Oodle decompression library).\n\n"
+        "It ships with your own game install, e.g.:\n"
+        "  <game dir>\\PBZ\\ProjectPBZ\\Binaries\\Win64\\oo2core_9_win64.dll\n"
+        "  ...\\steamapps\\common\\PBZ\\ProjectPBZ\\Binaries\\Win64\\\n\n"
+        "Easiest fix: copy any oo2core_*_win64.dll next to this exe\n"
+        "(same folder) and restart - it will be picked up automatically.\n\n"
+        "You can also pick it in the file dialog, or write the path into oodle_path.txt.")
 
 
 def _remember_oodle(p):
@@ -142,7 +279,47 @@ def _remember_oodle(p):
         pass
 
 
+def _native_open_dialog(pattern, title):
+    """不依赖 tkinter 的原生文件选择框（打包成 --windowed 也能用）"""
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+
+        class OPENFILENAMEW(ctypes.Structure):
+            _fields_ = [("lStructSize", wt.DWORD), ("hwndOwner", wt.HWND),
+                        ("lpstrFilter", wt.LPCWSTR), ("lpstrCustomFilter", wt.LPWSTR),
+                        ("nMaxCustFilter", wt.DWORD), ("nFilterIndex", wt.DWORD),
+                        ("lpstrFile", wt.LPWSTR), ("nMaxFile", wt.DWORD),
+                        ("lpstrFileTitle", wt.LPWSTR), ("nMaxFileTitle", wt.DWORD),
+                        ("lpstrInitialDir", wt.LPCWSTR), ("lpstrTitle", wt.LPCWSTR),
+                        ("Flags", wt.DWORD), ("nFileOffset", wt.WORD),
+                        ("nFileExtension", wt.WORD), ("lpstrDefExt", wt.LPCWSTR),
+                        ("lCustData", wt.LPARAM), ("lpfnHook", wt.LPVOID),
+                        ("lpTemplateName", wt.LPCWSTR), ("pvReserved", wt.LPVOID),
+                        ("dwReserved", wt.DWORD), ("FlagsEx", wt.DWORD)]
+
+        buf = ctypes.create_unicode_buffer(32768)
+        filt = ctypes.create_unicode_buffer(
+            f"Oodle 库 ({pattern})\0{pattern}\0所有文件 (*.*)\0*.*\0\0", 4096)
+        ofn = OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+        ofn.lpstrFilter = ctypes.cast(filt, wt.LPCWSTR)
+        ofn.lpstrFile = ctypes.cast(buf, wt.LPWSTR)
+        ofn.nMaxFile = 32768
+        ofn.lpstrTitle = title
+        ofn.Flags = 0x00001000 | 0x00000800 | 0x00000008   # 文件/路径必须存在、不切换目录
+        if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+            return buf.value
+    except Exception:
+        pass
+    return None
+
+
 def _ask_dll():
+    p = _native_open_dialog("oo2core*.dll",
+                            "选择 oo2core_*_win64.dll（在你的游戏目录里，如 ProjectPBZ\\Binaries\\Win64）")
+    if p:
+        return p
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -158,7 +335,6 @@ def _ask_dll():
         return None
 
 
-# ---------------------------------------------------------------- Oodle
 class Oodle:
     def __init__(self, path=None):
         self.path = find_oodle(path)
