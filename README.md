@@ -162,6 +162,31 @@ Add `--dry-run` first to see what would change without writing anything.
 - The new file is first re-parsed and validated on a `.tmp` file (every block GCM-authenticated, JSON parsed), and only then atomically replaced
 - Writing is refused while `PBZ.exe` is running
 
+## Troubleshooting
+
+### Startup error: could not find `oo2core_*_win64.dll`
+
+That DLL is RAD Game Tools' Oodle library. It ships under licence with Unreal Engine
+games and **may not be redistributed**, which is why it is not bundled here. Your own
+machine almost certainly has one (every UE game does). Pick one of:
+
+1. **Easiest**: copy any `oo2core_*_win64.dll` into the **same folder as this exe**.
+   It is picked up automatically on the next launch.
+2. Choose it in the file dialog shown at startup.
+3. Write its path into `oodle_path.txt` next to the exe.
+
+The tool looks in:
+
+```
+the exe's own folder
+<game dir>\ProjectPBZ\Binaries\Win64\
+<game dir>\Binaries\Win64\
+every installed Steam game (root / Binaries\Win64)
+Epic Games / XboxGames / WeGame install roots
+```
+
+Known-good source: `...\steamapps\common\Death Stranding\oo2core_7_win64.dll`
+
 ## Risks and caveats
 
 1. **Fully quit the game and Steam first**, otherwise the game overwrites the save on exit.

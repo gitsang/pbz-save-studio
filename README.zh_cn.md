@@ -161,6 +161,28 @@ python pbz_tool.py apply --in dump/
 - 新文件先在 `.tmp` 上重新解析校验（所有块 GCM 认证 + JSON 解析），通过才原子替换
 - 检测到 `PBZ.exe` 在跑会拒绝写盘
 
+## 常见问题
+
+### 启动提示「找不到 oo2core_*_win64.dll」
+
+这个 DLL 是 RAD Game Tools 的 Oodle 商业库，随 UE 授权给游戏厂商，**不允许第三方再分发**，所以不能打包进 exe。但你自己机器上通常已经有了（任何 UE 游戏都带），三种办法任选：
+
+1. **最简单**：把任意一个 `oo2core_*_win64.dll` 复制到本程序 exe 的**同一个文件夹**，下次启动自动识别
+2. 启动时弹出的文件选择框里直接选中它
+3. 把路径写进 exe 旁的 `oodle_path.txt`
+
+程序会自动在这些地方找：
+
+```
+exe 同目录
+<游戏目录>\ProjectPBZ\Binaries\Win64\
+<游戏目录>\Binaries\Win64\
+Steam 库里每个已装游戏的根目录 / Binaries\Win64
+Epic Games / XboxGames / WeGame 等常见位置
+```
+
+已知可借用的例子：`...\steamapps\common\Death Stranding\oo2core_7_win64.dll`
+
 ## 风险 / 注意事项
 
 1. **先完全退出游戏和 Steam**，否则游戏退出时会覆写存档。
