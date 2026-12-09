@@ -15,6 +15,7 @@ _run.log
 server.log
 pbz_aes_key.txt
 oodle_path.txt
+oo2core_*.dll
 sav_path.txt
 exe_path.txt
 _shot*.png

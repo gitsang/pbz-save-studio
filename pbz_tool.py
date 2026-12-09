@@ -204,8 +204,7 @@ def find_oodle(explicit=None):
     for d in (APP_DIR, os.path.dirname(os.path.abspath(sys.executable))):   # exe 同目录最省事
         p = _oodle_in_dir(d)
         if p:
-            _remember_oodle(p)
-            return p
+            return _remember_oodle(p)
     if os.path.exists(OODLE_CFG):
         try:
             p = open(OODLE_CFG, encoding="utf-8").read().strip()
@@ -222,13 +221,11 @@ def find_oodle(explicit=None):
                 for n in OODLE_NAMES:
                     p = os.path.join(common, game, sub, n)
                     if os.path.exists(p):
-                        _remember_oodle(p)
-                        return p
+                        return _remember_oodle(p)
     for root in _game_roots():                          # 从游戏自身目录找（WeGame 等）
         p = _scan_tree(root)
         if p:
-            _remember_oodle(p)
-            return p
+            return _remember_oodle(p)
     import time as _t
     _deadline = _t.time() + 8.0                         # 最多扫 8 秒，超时就去问用户
     for lib in libs:                                    # 扫每个已装游戏（UE 常见布局）
@@ -242,8 +239,7 @@ def find_oodle(explicit=None):
                 break
             p = _quick_probe(d)
             if p:
-                _remember_oodle(p)
-                return p
+                return _remember_oodle(p)
     for base in _extra_game_roots():                    # Epic / Xbox / WeGame 等
         try:
             subs = [e.path for e in os.scandir(base) if e.is_dir()]
@@ -255,12 +251,10 @@ def find_oodle(explicit=None):
                 break
             p = _quick_probe(d)
             if p:
-                _remember_oodle(p)
-                return p
+                return _remember_oodle(p)
     p = _ask_dll()
     if p and os.path.exists(p):
-        _remember_oodle(p)
-        return p
+        return _remember_oodle(p)
     raise RuntimeError(
         "Could not find oo2core_*_win64.dll (the Oodle decompression library).\n\n"
         "It ships with your own game install, e.g.:\n"
@@ -271,12 +265,31 @@ def find_oodle(explicit=None):
         "You can also pick it in the file dialog, or write the path into oodle_path.txt.")
 
 
+def _localize_oodle(p):
+    """把从别的游戏借到的 DLL 复制一份到程序目录，之后即使那个游戏被卸载也能用。
+    仅在本机复制，不随程序分发。"""
+    try:
+        src = os.path.abspath(p)
+        if os.path.dirname(src).lower() == os.path.abspath(APP_DIR).lower():
+            return src
+        dst = os.path.join(APP_DIR, os.path.basename(src))
+        if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
+            import shutil
+            shutil.copy2(src, dst)
+        ctypes.WinDLL(dst)          # 复制出来能加载才用
+        return dst
+    except Exception:
+        return os.path.abspath(p)
+
+
 def _remember_oodle(p):
+    p = _localize_oodle(p)
     try:
         with open(OODLE_CFG, "w", encoding="utf-8") as f:
             f.write(p)
     except OSError:
         pass
+    return p
 
 
 def _native_open_dialog(pattern, title):
